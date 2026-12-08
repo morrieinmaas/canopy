@@ -80,6 +80,27 @@ canopy_resume_stagger_strip() {
 # prefix is a pane that silently comes back as a bare shell.
 canopy_resume_stagger_pattern() { printf '^sleep [0-9.]* && \n'; }
 
+# canopy_resume_processes_add <command>
+# Appends one command's entries to $out, skipping what is not a plain word,
+# what is already in $seen, and what a rule turns off (`deny`; a dir limit
+# is applied per pane by the save strategy). Shares the caller's variables.
+canopy_resume_processes_add() {
+  case "$1" in
+    '' | *[!A-Za-z0-9._-]*) return 0 ;;
+    *) ;;
+  esac
+  case " $seen " in
+    *" $1 "*) return 0 ;;
+    *) ;;
+  esac
+  seen="$seen $1"
+  case "$(canopy_resume_rule "$1")" in
+    *' deny '*) return 0 ;;
+    *) ;;
+  esac
+  out="$out $1 \"~$(canopy_resume_stagger_pattern)$1\""
+}
+
 # canopy_resume_processes_option
 # The value for @resurrect-processes: the list of saved commands resurrect
 # is allowed to type back into a restored pane.
@@ -101,21 +122,97 @@ canopy_resume_stagger_pattern() { printf '^sleep [0-9.]* && \n'; }
 # to come back without its conversation and the unsafe one is to run an
 # adapter's manifest as code.
 canopy_resume_processes_option() {
-  local id command seen out
+  local id command old_ifs rules
   seen=""
   out=""
+  rules="$(canopy_resume_rules_file)"
+  # Adapter commands first, then the commands a rules file trusts.
   for id in $(canopy_adapter_list); do
     command="$(canopy_adapter_get "$id" command 2>/dev/null)" || continue
-    case "$command" in
-      '' | *[!A-Za-z0-9._-]*) continue ;;
-      *) ;;
-    esac
-    case " $seen " in
-      *" $command "*) continue ;;
-      *) ;;
-    esac
-    seen="$seen $command"
-    out="$out $command \"~$(canopy_resume_stagger_pattern)$command\""
+    canopy_resume_processes_add "$command"
   done
+  if [ -r "$rules" ]; then
+    set -f
+    old_ifs="$IFS"
+    IFS='
+'
+    for command in $(canopy_resume_rules_awk "$rules" trusted); do
+      canopy_resume_processes_add "$command"
+    done
+    IFS="$old_ifs"
+    set +f
+  fi
   printf '%s\n' "${out# }"
+}
+
+# The resume rules file, $CANOPY_CONFIG/resume.rules. Lines:
+#   trust <command> [dir=<path>[,<path>...]]
+#   deny <command>
+#   defaults off
+# Comments and blank lines are ignored, CRLF is accepted. One awk program
+# parses it for both callers below, so what doctor calls malformed is
+# exactly what evaluation skips.
+# shellcheck disable=SC2154  # CANOPY_CONFIG is exported by lib/env.sh's canopy_paths
+canopy_resume_rules_file() { printf '%s\n' "$CANOPY_CONFIG/resume.rules"; }
+
+# canopy_resume_rules_awk <file> <mode> [command cwd is_adapter]
+# mode "bad": prints "<line>: <text>" per malformed line.
+# mode "trusted": prints each trusted command.
+# mode "eval": prints "<line> <allow|deny|none> <reason>" for the command.
+# The later of two lines naming a command wins. An empty cwd skips the dir
+# limit, which is how the list for @resurrect-processes is built.
+canopy_resume_rules_awk() {
+  awk -v mode="$2" -v cmd="${3-}" -v cwd="${4-}" -v adapter="${5-0}" -v home="${HOME-}" '
+    function base(s) { sub(/.*\//, "", s); return s }
+    {
+      raw = $0
+      sub(/\r$/, ""); sub(/[ \t]+#.*$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "")
+      if ($0 == "" || $0 ~ /^#/) next
+    }
+    ($1 == "defaults" && NF == 2 && $2 == "off") { doff = NR; next }
+    ($1 == "deny" && NF == 2) {
+      if (base($2) == cmd) { last = NR; kind = "deny"; dirs = "" }
+      next
+    }
+    ($1 == "trust" && (NF == 2 || (NF == 3 && $3 ~ /^dir=(~|~?\/[^ ,]*)(,(~|~?\/[^ ,]*))*$/))) {
+      if (mode == "trusted") print base($2)
+      if (base($2) == cmd) { last = NR; kind = "trust"; dirs = (NF == 3 ? substr($3, 5) : "") }
+      next
+    }
+    { if (mode == "bad") { sub(/\r$/, "", raw); print NR ": " raw } }
+    END {
+      if (mode == "bad" || mode == "trusted") exit
+      if (last) {
+        ok = (dirs == "" || cwd == "")
+        n = split(dirs, d, ",")
+        for (i = 1; i <= n && !ok; i++) {
+          p = d[i]; sub(/^~/, home, p); sub(/\/$/, "", p)
+          if (cwd == p || index(cwd, p "/") == 1) ok = 1
+        }
+        if (kind == "deny") print last, "deny", "deny"
+        else if (ok) print last, "allow", "trust"
+        else print last, "deny", "dir"
+      } else if (doff && adapter == 1) print doff, "deny", "defaults off"
+      else print 0, "none", "no rule"
+    }
+  ' "$1"
+}
+
+# canopy_resume_rule <command line or word> [cwd]
+# One line, "<line> <allow|deny|none> <reason>", for the program a pane
+# runs. With no rules file, or one that cannot be read, always "none".
+canopy_resume_rule() {
+  local file word is_adapter id
+  file="$(canopy_resume_rules_file)"
+  word="${1%% *}"
+  word="${word##*/}"
+  if [ ! -r "$file" ] || [ -z "$word" ]; then
+    printf '0 none no rule\n'
+    return 0
+  fi
+  is_adapter=0
+  for id in $(canopy_adapter_list); do
+    [ "$(canopy_adapter_get "$id" command 2>/dev/null)" = "$word" ] && is_adapter=1
+  done
+  canopy_resume_rules_awk "$file" eval "$word" "${2-}" "$is_adapter"
 }

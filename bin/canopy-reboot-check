@@ -219,6 +219,16 @@ while IFS="$canopy_rc_tab" read -r canopy_rc_pane canopy_rc_adapter; do
 
   canopy_rc_total=$((canopy_rc_total + 1))
 
+  # What resume.rules says about this pane's program, in its directory.
+  canopy_rc_rule="$(canopy_resume_rule \
+    "$(canopy_adapter_get "$canopy_rc_adapter" command 2>/dev/null)" \
+    "$(tmux display-message -p -t "$canopy_rc_pane" '#{pane_current_path}' 2>/dev/null)")" ||
+    canopy_rc_rule="0 none no rule"
+  canopy_rc_rule_text="no rule"
+  canopy_rc_denied=0
+  case "$canopy_rc_rule" in *' deny '*) canopy_rc_denied=1 ;; *) ;; esac
+  [ "${canopy_rc_rule%% *}" = 0 ] || canopy_rc_rule_text="rule ${canopy_rc_rule%% *}: ${canopy_rc_rule#* * }"
+
   # shellcheck disable=SC2310  # every branch here asks a question, so a non-zero return is the answer and not a failure to abort on
   if [ "$canopy_rc_restore_ok" -eq 0 ]; then
     # Named per pane so the listing still says what is at risk, but never
@@ -226,6 +236,9 @@ while IFS="$canopy_rc_tab" read -r canopy_rc_pane canopy_rc_adapter; do
     # however well it was saved.
     canopy_rc_verdict="will not be restored"
     canopy_rc_reason="the restore path is disabled, see below"
+  elif [ "$canopy_rc_denied" -eq 1 ]; then
+    canopy_rc_verdict="will restart as a shell"
+    canopy_rc_reason="resume.rules turns its resume off"
   elif [ -z "$canopy_rc_id" ]; then
     canopy_rc_verdict="will restart without its conversation"
     canopy_rc_reason="no session id has been reported for this pane"
@@ -250,7 +263,7 @@ while IFS="$canopy_rc_tab" read -r canopy_rc_pane canopy_rc_adapter; do
     canopy_rc_reason="the last save records: $canopy_rc_saved"
   fi
 
-  canopy_rc_report="$canopy_rc_report  $canopy_rc_session:$canopy_rc_window.$canopy_rc_index  $canopy_rc_adapter: $canopy_rc_verdict, $canopy_rc_reason$canopy_rc_newline"
+  canopy_rc_report="$canopy_rc_report  $canopy_rc_session:$canopy_rc_window.$canopy_rc_index  $canopy_rc_adapter: $canopy_rc_verdict, $canopy_rc_reason ($canopy_rc_rule_text)$canopy_rc_newline"
 done <<EOF
 $(canopy_pane_agent_panes)
 EOF

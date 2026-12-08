@@ -14,6 +14,9 @@ set -eu
 # shellcheck source=../lib/plugins.sh
 # shellcheck disable=SC1091
 . "$CANOPY_STORE/lib/plugins.sh"
+# shellcheck source=../lib/resume.sh
+# shellcheck disable=SC1091
+. "$CANOPY_STORE/lib/resume.sh"
 canopy_paths
 
 if [ $# -gt 0 ]; then
@@ -437,6 +440,23 @@ case "$last_source" in
       "FAILED (last source-file line: $last_source)"
     ;;
 esac
+
+# resume.rules lines canopy skips, with file and line, so a typo is not a
+# rule that silently never applies.
+doctor_rules="$(canopy_resume_rules_file)"
+if [ -e "$doctor_rules" ]; then
+  if [ ! -r "$doctor_rules" ]; then
+    doctor_verdict warn "resume.rules" "WARNING, $doctor_rules is not readable"
+  elif doctor_bad="$(canopy_resume_rules_awk "$doctor_rules" bad)" && [ -n "$doctor_bad" ]; then
+    set --
+    while IFS= read -r doctor_line; do
+      set -- "$@" "$doctor_rules:$doctor_line"
+    done <<EOF
+$doctor_bad
+EOF
+    doctor_verdict warn "resume.rules" "WARNING, malformed lines are skipped" "$@"
+  fi
+fi
 
 # TPM's plugin list, which is the one thing about canopy that breaks a
 # working config silently. TPM does not read tmux OPTIONS to discover

@@ -1,5 +1,10 @@
 # Resume rules
 
+## Rulings
+
+- 2026-12-08, trimmed scope: the file takes only `trust <command> [dir=...]`, `deny <command>` and `defaults off`. `drop=`, `refuse=` and `unknown-flags` are out, with their tests (`rules_drop_flag`, `rules_refuse_flag`, `rules_duplicate_warns`, `rules_perf_1000_panes`, `rules_crlf`). Line number is the rule number.
+- `canopy install` does not create the file, so `canopy restore --all` has nothing to remove and the two uninstall tests go.
+
 ## Goal
 
 - One small rules file decides which programs canopy brings back after a reboot, where, and with which flags, the same idea as grofe's `[resume.trust]` table, so non-agent programs (nvim, lazygit) come back too and agents can be limited to chosen folders.

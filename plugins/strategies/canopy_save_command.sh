@@ -44,7 +44,30 @@ canopy_save_default() {
   [ -n "$store" ] || exit 0
   default="$store/plugins/tmux-resurrect/save_command_strategies/ps.sh"
   [ -x "$default" ] || exit 0
-  exec "$default" "$pane_pid"
+  "$default" "$pane_pid"
+}
+
+# canopy_save_apply_rules <line>
+# The line to record once resume.rules has had its say: unchanged unless a
+# rule denies the program, or limits it to directories the pane is not in,
+# and then nothing, so the pane comes back as a shell in its directory.
+# Any failure here keeps the line as it was.
+canopy_save_apply_rules() {
+  if [ ! -r "${CANOPY_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/canopy}/resume.rules" ]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  verdict="$(
+    . "$store/lib/env.sh" && . "$store/lib/adapter.sh" && . "$store/lib/resume.sh" &&
+      CANOPY_STORE="$store" && export CANOPY_STORE && canopy_paths &&
+      cwd="$(tmux list-panes -a -F '#{pane_pid} #{pane_current_path}' |
+        awk -v p="$pane_pid" '$1 == p { sub(/^[0-9]+ /, ""); print; exit }')" &&
+      canopy_resume_rule "$(canopy_resume_stagger_strip "$1")" "$cwd"
+  )" 2>/dev/null || verdict=""
+  case "$verdict" in
+    *' deny '*) : ;;
+    *) printf '%s\n' "$1" ;;
+  esac
 }
 
 # canopy_save_children <pid> <tty>
@@ -178,8 +201,6 @@ EOF
   printf '%s\n' "$out"
 }
 
-if answer="$(canopy_save_answer 2>/dev/null)"; then
-  [ -z "$answer" ] || printf '%s\n' "$answer"
-else
-  canopy_save_default
-fi
+answer="$(canopy_save_answer 2>/dev/null)" || answer="$(canopy_save_default)"
+[ -z "$answer" ] || canopy_save_apply_rules "$answer"
+exit 0
