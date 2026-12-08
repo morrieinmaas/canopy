@@ -78,6 +78,29 @@ warns when it sees `@plugin` lines here; the full explanation is in
 put other files in that directory, `canopy restore --all` leaves the directory alone,
 because it removes a directory only with `rmdir` and only if canopy created it.
 
+## `~/.config/canopy/resume.rules`
+
+Which programs come back after a reboot, and where. canopy never creates or
+writes this file; without it, the shipped adapters resume and nothing else does.
+
+```
+# trust <command> [dir=<path>[,<path>...]]
+trust lazygit
+trust claude dir=~/code,~/personal
+deny codex
+defaults off
+```
+
+- `trust X` makes `X` resume in its saved directory. `dir=` limits it to panes whose
+  directory is under one of the paths (`~` is your home; no spaces in paths).
+- `deny X` turns off an adapter's resume. `defaults off` turns off every adapter
+  unless a `trust` line names it.
+- A command given as `/opt/homebrew/bin/nvim` matches `trust nvim`. When two lines
+  name a command, the later wins. CRLF line endings are fine.
+- A line that does not parse is skipped, and `canopy doctor` names it as
+  `file:line`. `canopy reboot-check` ends each agent pane's line with the rule that
+  decided it: `(rule 3: trust)` or `(no rule)`.
+
 ## Every option canopy sets
 
 They are declared in one file,
