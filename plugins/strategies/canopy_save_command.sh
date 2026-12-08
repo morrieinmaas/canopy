@@ -53,10 +53,10 @@ canopy_save_default() {
 # and then nothing, so the pane comes back as a shell in its directory.
 # Any failure here keeps the line as it was.
 canopy_save_apply_rules() {
-  [ -n "$1" ] && [ -n "$store" ] || {
+  if [ ! -r "${CANOPY_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/canopy}/resume.rules" ]; then
     printf '%s\n' "$1"
     return 0
-  }
+  fi
   verdict="$(
     . "$store/lib/env.sh" && . "$store/lib/adapter.sh" && . "$store/lib/resume.sh" &&
       CANOPY_STORE="$store" && export CANOPY_STORE && canopy_paths &&

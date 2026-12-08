@@ -133,3 +133,25 @@ saved() {
   run canopy-reboot-check
   [[ "$output" == *"(rule 2: trust)"* ]]
 }
+
+@test "an adapter command with a space is still dropped from the list" {
+  mkdir -p "$CANOPY_CONFIG/adapters/spacey"
+  printf 'id=spacey\ncommand=foo bar\nresume_template=foo --resume {id}\n' >"$CANOPY_CONFIG/adapters/spacey/manifest"
+  rules 'trust lazygit'
+  run canopy_resume_processes_option
+  [[ "$output" != *"foo"* ]]
+  [[ "$output" == *"lazygit"* ]]
+}
+
+@test "empty dir entries are malformed, and ~/code does not match ~/code2" {
+  rules 'trust nvim dir=~/code,' 'trust vim dir=,' 'trust lazygit dir=~/code'
+  run canopy_resume_rules_awk "$CANOPY_CONFIG/resume.rules" bad
+  [[ "$output" == *"1: trust nvim"* ]]
+  [[ "$output" == *"2: trust vim"* ]]
+  run canopy_resume_rule "nvim" "/anywhere"
+  [ "$output" = "0 none no rule" ]
+  run canopy_resume_rule "lazygit" "$HOME/code2"
+  [ "$output" = "3 deny dir" ]
+  run canopy_resume_rule "lazygit" "$HOME/code/x"
+  [ "$output" = "3 allow trust" ]
+}

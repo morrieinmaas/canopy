@@ -80,6 +80,27 @@ canopy_resume_stagger_strip() {
 # prefix is a pane that silently comes back as a bare shell.
 canopy_resume_stagger_pattern() { printf '^sleep [0-9.]* && \n'; }
 
+# canopy_resume_processes_add <command>
+# Appends one command's entries to $out, skipping what is not a plain word,
+# what is already in $seen, and what a rule turns off (`deny`; a dir limit
+# is applied per pane by the save strategy). Shares the caller's variables.
+canopy_resume_processes_add() {
+  case "$1" in
+    '' | *[!A-Za-z0-9._-]*) return 0 ;;
+    *) ;;
+  esac
+  case " $seen " in
+    *" $1 "*) return 0 ;;
+    *) ;;
+  esac
+  seen="$seen $1"
+  case "$(canopy_resume_rule "$1")" in
+    *' deny '*) return 0 ;;
+    *) ;;
+  esac
+  out="$out $1 \"~$(canopy_resume_stagger_pattern)$1\""
+}
+
 # canopy_resume_processes_option
 # The value for @resurrect-processes: the list of saved commands resurrect
 # is allowed to type back into a restored pane.
@@ -101,31 +122,26 @@ canopy_resume_stagger_pattern() { printf '^sleep [0-9.]* && \n'; }
 # to come back without its conversation and the unsafe one is to run an
 # adapter's manifest as code.
 canopy_resume_processes_option() {
-  local id command seen out rules
+  local id command old_ifs rules
   seen=""
   out=""
   rules="$(canopy_resume_rules_file)"
-  # Adapter commands first, then the commands a rules file trusts. A
-  # command a rule turns off is left out here, which is the whole of
-  # `deny`; a dir limit is applied per pane by the save strategy.
-  for command in $(for id in $(canopy_adapter_list); do
-    canopy_adapter_get "$id" command 2>/dev/null || :
-  done) $([ ! -r "$rules" ] || canopy_resume_rules_awk "$rules" trusted); do
-    case "$command" in
-      '' | *[!A-Za-z0-9._-]*) continue ;;
-      *) ;;
-    esac
-    case " $seen " in
-      *" $command "*) continue ;;
-      *) ;;
-    esac
-    seen="$seen $command"
-    case "$(canopy_resume_rule "$command")" in
-      *' deny '*) continue ;;
-      *) ;;
-    esac
-    out="$out $command \"~$(canopy_resume_stagger_pattern)$command\""
+  # Adapter commands first, then the commands a rules file trusts.
+  for id in $(canopy_adapter_list); do
+    command="$(canopy_adapter_get "$id" command 2>/dev/null)" || continue
+    canopy_resume_processes_add "$command"
   done
+  if [ -r "$rules" ]; then
+    set -f
+    old_ifs="$IFS"
+    IFS='
+'
+    for command in $(canopy_resume_rules_awk "$rules" trusted); do
+      canopy_resume_processes_add "$command"
+    done
+    IFS="$old_ifs"
+    set +f
+  fi
   printf '%s\n' "${out# }"
 }
 
@@ -158,7 +174,7 @@ canopy_resume_rules_awk() {
       if (base($2) == cmd) { last = NR; kind = "deny"; dirs = "" }
       next
     }
-    ($1 == "trust" && (NF == 2 || (NF == 3 && $3 ~ /^dir=[^ ]+$/))) {
+    ($1 == "trust" && (NF == 2 || (NF == 3 && $3 ~ /^dir=(~|~?\/[^ ,]*)(,(~|~?\/[^ ,]*))*$/))) {
       if (mode == "trusted") print base($2)
       if (base($2) == cmd) { last = NR; kind = "trust"; dirs = (NF == 3 ? substr($3, 5) : "") }
       next
